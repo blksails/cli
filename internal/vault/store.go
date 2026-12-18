@@ -100,7 +100,21 @@ func (s *Store) callWithKeys(operation, app, key string, value *string, keys []s
 	case 401, 403:
 		return ErrPermission
 	case 404:
-		return ErrNotFound
+		// A missing HTTP route must never count as a missing secret (notably for rm).
+		var failure struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		body, readErr := io.ReadAll(io.LimitReader(response.Body, 4097))
+		if readErr == nil && len(body) <= 4096 && json.Unmarshal(body, &failure) == nil {
+			code := failure.Error.Code
+			if ((operation == "get" || operation == "remove") && code == "not_found") ||
+				(operation == "share" && code == "share_failed") {
+				return ErrNotFound
+			}
+		}
+		return errors.New("Vault 接口返回 HTTP 404，请检查服务地址和路由部署")
 	case 409:
 		return ErrConflict
 	}

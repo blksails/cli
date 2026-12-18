@@ -87,8 +87,8 @@ func TestErrorsNeverEchoPayload(t *testing.T) {
 		if err == nil || strings.Contains(err.Error(), "secret-should-not-leak") {
 			t.Fatal("unsafe error")
 		}
-		if status == 404 && !errors.Is(err, ErrNotFound) {
-			t.Fatal("missing not-found mapping")
+		if status == 404 && (errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "404")) {
+			t.Fatal("unstructured 404 must report an endpoint error")
 		}
 		if (status == 401 || status == 403) && !errors.Is(err, ErrPermission) {
 			t.Fatal("missing auth mapping")
@@ -208,6 +208,26 @@ func TestInvalidCompanyNamespace(t *testing.T) {
 		s := &Store{}
 		if err := s.SetCompanyNamespace(namespace); err == nil {
 			t.Errorf("accepted %q", namespace)
+		}
+	}
+}
+
+func TestVault404Classification(t *testing.T) {
+	for _, tc := range []struct {
+		op, reply string
+		missing   bool
+	}{
+		{"keys", `{"error":{"message":"接口不存在"}}`, false},
+		{"list", `{"error":{"code":"not_found"}}`, false},
+		{"get", `{"error":{"code":"not_found"}}`, true},
+		{"remove", `{"error":{"code":"not_found"}}`, true},
+		{"share", `{"error":{"code":"share_failed"}}`, true},
+		{"remove", "<html>private-response</html>", false},
+	} {
+		s := testStore(t, tc.op, tc.reply, 404, nil)
+		err := s.call(tc.op, "global", "", nil, nil)
+		if err == nil || errors.Is(err, ErrNotFound) != tc.missing || strings.Contains(err.Error(), "private-response") || (!tc.missing && !strings.Contains(err.Error(), "404")) {
+			t.Errorf("%s: incorrect 404 classification: %v", tc.op, err)
 		}
 	}
 }
